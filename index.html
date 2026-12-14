@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EPUB 簡轉繁工具</title>
+  <!-- 引入 Tailwind CSS 美化介面 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 引入 JSZip 處理 EPUB 壓縮檔 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- 引入 OpenCC-JS 處理簡繁轉換 -->
+  <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col items-center justify-center p-4 font-sans">
+
+  <div class="w-full max-w-2xl bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl p-6 md:p-8">
+    <!-- 標題區 -->
+    <div class="flex items-center justify-between border-b border-slate-700 pb-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-white tracking-tight">EPUB 簡體轉繁體</h1>
+        <p class="text-sm text-slate-400 mt-1">純瀏覽器本地運算，檔案不經過任何伺服器</p>
+      </div>
+      <span class="px-3 py-1 text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
+        Private Tool
+      </span>
+    </div>
+
+    <!-- 轉換模式設定 -->
+    <div class="mb-6 bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
+      <label class="block text-sm font-medium text-slate-300 mb-3">轉換模式選擇：</label>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="flex items-start p-3 border border-slate-600 rounded-lg cursor-pointer hover:bg-slate-700/40 transition has-[:checked]:border-blue-500 has-[:checked]:bg-blue-500/10">
+          <input type="radio" name="mode" value="twp" checked class="mt-1 text-blue-500 focus:ring-blue-500">
+          <div class="ml-3">
+            <span class="block text-sm font-medium text-white">台灣繁體 + 慣用詞轉換</span>
+            <span class="block text-xs text-slate-400 mt-0.5">推薦（如：軟件 ➔ 軟體、信息 ➔ 資訊）</span>
+          </div>
+        </label>
+        <label class="flex items-start p-3 border border-slate-600 rounded-lg cursor-pointer hover:bg-slate-700/40 transition has-[:checked]:border-blue-500 has-[:checked]:bg-blue-500/10">
+          <input type="radio" name="mode" value="tw" class="mt-1 text-blue-500 focus:ring-blue-500">
+          <div class="ml-3">
+            <span class="block text-sm font-medium text-white">台灣繁體（僅轉換字元）</span>
+            <span class="block text-xs text-slate-400 mt-0.5">保留原文用詞，適合古籍或特定翻譯</span>
+          </div>
+        </label>
+      </div>
+    </div>
+
+    <!-- 拖曳上傳區 -->
+    <div id="dropZone" class="border-2 border-dashed border-slate-600 hover:border-blue-400 rounded-xl p-10 text-center cursor-pointer transition-colors bg-slate-800/50 hover:bg-slate-700/30">
+      <input type="file" id="fileInput" accept=".epub" multiple class="hidden">
+      <svg class="mx-auto h-12 w-12 text-slate-400 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+      </svg>
+      <p class="text-base font-medium text-slate-200">點擊選擇，或將 .epub 檔案拖曳至此</p>
+      <p class="text-xs text-slate-400 mt-1">支援多檔同時批次轉換，完成後將自動下載</p>
+    </div>
+
+    <!-- 處理進度與狀態列表 -->
+    <div id="statusArea" class="mt-6 space-y-3 hidden">
+      <h2 class="text-sm font-medium text-slate-300">處理紀錄：</h2>
+      <div id="fileList" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+    </div>
+  </div>
+
+  <script>
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const statusArea = document.getElementById('statusArea');
+    const fileList = document.getElementById('fileList');
+
+    // 點擊與拖曳事件綁定
+    dropZone.addEventListener('click', () => fileInput.click());
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('border-blue-500', 'bg-blue-500/10');
+    });
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('border-blue-500', 'bg-blue-500/10');
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('border-blue-500', 'bg-blue-500/10');
+      if (e.dataTransfer.files.length) {
+        handleFiles(e.dataTransfer.files);
+      }
+    });
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length) {
+        handleFiles(e.target.files);
+        fileInput.value = ''; // 重置以允許重複選取同檔案
+      }
+    });
+
+    async function handleFiles(files) {
+      statusArea.classList.remove('hidden');
+      const mode = document.querySelector('input[name="mode"]:checked').value;
+      
+      // 初始化 OpenCC 轉換器 (cn -> twp 或 cn -> tw)
+      const converter = OpenCC.Converter({ from: 'cn', to: mode });
+
+      for (const file of files) {
+        if (!file.name.toLowerCase().endsWith('.epub')) {
+          addLogItem(file.name, '格式錯誤：僅支援 .epub 檔案', 'error');
+          continue;
+        }
+        await processEpub(file, converter);
+      }
+    }
+
+    async function processEpub(file, converter) {
+      const itemId = 'file-' + Math.random().toString(36).substring(2, 9);
+      addLogItem(file.name, '正在解析並轉換內文...', 'processing', itemId);
+
+      try {
+        const arrayBuffer = await file.arrayBuffer();
+        const zip = await JSZip.loadAsync(arrayBuffer);
+        
+        // 找出需要轉換文字的檔案類型
+        const targetExtensions = ['.html', '.xhtml', '.htm', '.ncx', '.opf'];
+        const promises = [];
+
+        zip.forEach((relativePath, zipEntry) => {
+          if (!zipEntry.dir) {
+            const lowerPath = relativePath.toLowerCase();
+            const isTarget = targetExtensions.some(ext => lowerPath.endsWith(ext));
+
+            if (isTarget) {
+              const promise = zipEntry.async('string').then(content => {
+                // 執行簡轉繁
+                let converted = converter(content);
+                
+                // 若為 opf 或 html 檔，順便修正語系宣告讓閱讀器正確套用繁體字型
+                if (lowerPath.endsWith('.opf')) {
+                  converted = converted.replace(/<dc:language>zh-CN<\/dc:language>/gi, '<dc:language>zh-TW</dc:language>');
+                }
+                converted = converted.replace(/xml:lang="zh-CN"/gi, 'xml:lang="zh-TW"');
+                converted = converted.replace(/lang="zh-CN"/gi, 'lang="zh-TW"');
+
+                zip.file(relativePath, converted);
+              });
+              promises.push(promise);
+            }
+          }
+        });
+
+        await Promise.all(promises);
+
+        // 轉換輸出檔名（將檔名本身也簡轉繁，並加上 _繁體）
+        const baseName = file.name.replace(/\.epub$/i, '');
+        const newFileName = `${converter(baseName)}_繁體.epub`;
+
+        // 重新打包為 EPUB (注意：mimetype 必須保持不壓縮以符合 EPUB 標準規範)
+        const blob = await zip.generateAsync({
+          type: 'blob',
+          mimeType: 'application/epub+zip',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 }
+        });
+
+        // 觸發瀏覽器下載
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = newFileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        updateLogItem(itemId, `轉換完成！已下載：${newFileName}`, 'success');
+      } catch (err) {
+        console.error(err);
+        updateLogItem(itemId, `轉換失敗：${err.message}`, 'error');
+      }
+    }
+
+    function addLogItem(fileName, message, status, id = '') {
+      const div = document.createElement('div');
+      if (id) div.id = id;
+      div.className = 'flex items-center justify-between p-3 rounded-lg bg-slate-900/80 border border-slate-700 text-sm';
+      div.innerHTML = `
+        <div class="truncate pr-4">
+          <div class="font-medium text-slate-200 truncate">${fileName}</div>
+          <div class="status-text text-xs text-blue-400 mt-0.5">${message}</div>
+        </div>
+        <div class="status-badge shrink-0">
+          <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
+        </div>
+      `;
+      fileList.prepend(div);
+    }
+
+    function updateLogItem(id, message, status) {
+      const div = document.getElementById(id);
+      if (!div) return;
+      const textEl = div.querySelector('.status-text');
+      const badgeEl = div.querySelector('.status-badge');
+
+      textEl.textContent = message;
+      if (status === 'success') {
+        textEl.className = 'status-text text-xs text-emerald-400 mt-0.5';
+        badgeEl.innerHTML = `<span class="text-xs font-medium text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded">完成</span>`;
+      } else {
+        textEl.className = 'status-text text-xs text-rose-400 mt-0.5';
+        badgeEl.innerHTML = `<span class="text-xs font-medium text-rose-400 bg-rose-500/10 px-2 py-1 rounded">錯誤</span>`;
+      }
+    }
+  </script>
+</body>
+</html>
