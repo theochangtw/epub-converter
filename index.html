@@ -3,13 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EPUB 簡轉繁工具</title>
+  <title>EPUB / PDF 簡轉繁工具</title>
   <!-- 引入 Tailwind CSS 美化介面 -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- 引入 JSZip 處理 EPUB 壓縮檔 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <!-- 引入 OpenCC-JS 處理簡繁轉換 -->
   <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+  <!-- 引入 PDF.js 處理可編輯文字型 PDF -->
+  <script type="module">
+    import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.min.mjs';
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.worker.min.mjs';
+    window.pdfjsLib = pdfjsLib;
+    window.dispatchEvent(new Event('pdfjs-ready'));
+  </script>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col items-center justify-center p-4 font-sans">
 
@@ -17,7 +25,7 @@
     <!-- 標題區 -->
     <div class="flex items-center justify-between border-b border-slate-700 pb-4 mb-6">
       <div>
-        <h1 class="text-2xl font-bold text-white tracking-tight">EPUB 簡體轉繁體</h1>
+        <h1 class="text-2xl font-bold text-white tracking-tight">EPUB / PDF 簡體轉繁體</h1>
         <p class="text-sm text-slate-400 mt-1">純瀏覽器本地運算，檔案不經過任何伺服器</p>
       </div>
       <span class="px-3 py-1 text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full">
@@ -48,12 +56,12 @@
 
     <!-- 拖曳上傳區 -->
     <div id="dropZone" class="border-2 border-dashed border-slate-600 hover:border-blue-400 rounded-xl p-10 text-center cursor-pointer transition-colors bg-slate-800/50 hover:bg-slate-700/30">
-      <input type="file" id="fileInput" accept=".epub" multiple class="hidden">
+      <input type="file" id="fileInput" accept=".epub,.pdf" multiple class="hidden">
       <svg class="mx-auto h-12 w-12 text-slate-400 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
       </svg>
-      <p class="text-base font-medium text-slate-200">點擊選擇，或將 .epub 檔案拖曳至此</p>
-      <p class="text-xs text-slate-400 mt-1">支援多檔同時批次轉換，完成後將自動下載</p>
+      <p class="text-base font-medium text-slate-200">點擊選擇，或將 .epub / .pdf 檔案拖曳至此</p>
+      <p class="text-xs text-slate-400 mt-1">支援多檔同時批次轉換；PDF 僅支援可選取文字之檔案，完成後自動下載</p>
     </div>
 
     <!-- 處理進度與狀態列表 -->
@@ -63,11 +71,62 @@
     </div>
   </div>
 
+  <!-- 偵測到上傳 PDF 時才跳出的詢問視窗 -->
+  <div id="pdfModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/75 p-4">
+    <div class="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl shadow-2xl p-6">
+      <h3 class="text-lg font-bold text-white">PDF 章節合併設定</h3>
+      <p id="pdfModalFileName" class="text-xs text-blue-400 mt-1 truncate"></p>
+      <p class="text-sm text-slate-300 mt-3">
+        偵測到上傳的是 PDF 檔案，請問要每幾頁合併為一個 EPUB 章節？
+      </p>
+      <div class="mt-4">
+        <label for="pagesPerChapterInput" class="block text-xs font-medium text-slate-400 mb-1.5">
+          每章頁數（1 ～ 200）
+        </label>
+        <input
+          type="number"
+          id="pagesPerChapterInput"
+          min="1"
+          max="200"
+          value="5"
+          class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-blue-500"
+        >
+      </div>
+      <div class="mt-6 flex justify-end gap-2.5">
+        <button
+          type="button"
+          id="pdfModalCancel"
+          class="px-4 py-2 rounded-lg text-sm font-medium bg-slate-700 hover:bg-slate-600 text-slate-200 transition"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          id="pdfModalConfirm"
+          class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white transition"
+        >
+          開始轉換
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const dropZone = document.getElementById('dropZone');
     const fileInput = document.getElementById('fileInput');
     const statusArea = document.getElementById('statusArea');
     const fileList = document.getElementById('fileList');
+
+    const pdfModal = document.getElementById('pdfModal');
+    const pdfModalFileName = document.getElementById('pdfModalFileName');
+    const pagesPerChapterInput = document.getElementById('pagesPerChapterInput');
+    const pdfModalCancel = document.getElementById('pdfModalCancel');
+    const pdfModalConfirm = document.getElementById('pdfModalConfirm');
+
+    let pdfjsReady = Boolean(window.pdfjsLib);
+    window.addEventListener('pdfjs-ready', () => {
+      pdfjsReady = true;
+    });
 
     // 點擊與拖曳事件綁定
     dropZone.addEventListener('click', () => fileInput.click());
@@ -88,23 +147,69 @@
     fileInput.addEventListener('change', (e) => {
       if (e.target.files.length) {
         handleFiles(e.target.files);
-        fileInput.value = ''; // 重置以允許重複選取同檔案
+        fileInput.value = '';
       }
     });
+
+    // 上傳 PDF 時跳出詢問視窗
+    function askPagesPerChapter(fileName) {
+      return new Promise((resolve) => {
+        pdfModalFileName.textContent = `檔案：${fileName}`;
+        pagesPerChapterInput.value = pagesPerChapterInput.value || '5';
+        pdfModal.classList.remove('hidden');
+        pdfModal.classList.add('flex');
+        pagesPerChapterInput.focus();
+        pagesPerChapterInput.select();
+
+        const cleanup = () => {
+          pdfModal.classList.add('hidden');
+          pdfModal.classList.remove('flex');
+          pdfModalConfirm.removeEventListener('click', onConfirm);
+          pdfModalCancel.removeEventListener('click', onCancel);
+          pagesPerChapterInput.removeEventListener('keydown', onKeydown);
+        };
+
+        const onConfirm = () => {
+          const val = Math.max(1, Math.min(200, parseInt(pagesPerChapterInput.value, 10) || 5));
+          cleanup();
+          resolve(val);
+        };
+
+        const onCancel = () => {
+          cleanup();
+          resolve(null);
+        };
+
+        const onKeydown = (e) => {
+          if (e.key === 'Enter') onConfirm();
+          if (e.key === 'Escape') onCancel();
+        };
+
+        pdfModalConfirm.addEventListener('click', onConfirm);
+        pdfModalCancel.addEventListener('click', onCancel);
+        pagesPerChapterInput.addEventListener('keydown', onKeydown);
+      });
+    }
 
     async function handleFiles(files) {
       statusArea.classList.remove('hidden');
       const mode = document.querySelector('input[name="mode"]:checked').value;
-      
-      // 初始化 OpenCC 轉換器 (cn -> twp 或 cn -> tw)
       const converter = OpenCC.Converter({ from: 'cn', to: mode });
 
       for (const file of files) {
-        if (!file.name.toLowerCase().endsWith('.epub')) {
-          addLogItem(file.name, '格式錯誤：僅支援 .epub 檔案', 'error');
-          continue;
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.epub')) {
+          await processEpub(file, converter);
+        } else if (lower.endsWith('.pdf')) {
+          const pagesPerChapter = await askPagesPerChapter(file.name);
+          if (pagesPerChapter === null) {
+            addLogItem(file.name, '已取消 PDF 轉換', 'error');
+            continue;
+          }
+          await processPdfToEpub(file, converter, pagesPerChapter);
+        } else {
+          addLogItem(file.name, '格式錯誤：僅支援 .epub 或 .pdf 檔案', 'error');
         }
-        await processEpub(file, converter);
       }
     }
 
@@ -115,8 +220,7 @@
       try {
         const arrayBuffer = await file.arrayBuffer();
         const zip = await JSZip.loadAsync(arrayBuffer);
-        
-        // 找出需要轉換文字的檔案類型
+
         const targetExtensions = ['.html', '.xhtml', '.htm', '.ncx', '.opf'];
         const promises = [];
 
@@ -127,10 +231,8 @@
 
             if (isTarget) {
               const promise = zipEntry.async('string').then(content => {
-                // 執行簡轉繁
                 let converted = converter(content);
-                
-                // 若為 opf 或 html 檔，順便修正語系宣告讓閱讀器正確套用繁體字型
+
                 if (lowerPath.endsWith('.opf')) {
                   converted = converted.replace(/<dc:language>zh-CN<\/dc:language>/gi, '<dc:language>zh-TW</dc:language>');
                 }
@@ -146,11 +248,9 @@
 
         await Promise.all(promises);
 
-        // 轉換輸出檔名（將檔名本身也簡轉繁，並加上 _繁體）
         const baseName = file.name.replace(/\.epub$/i, '');
         const newFileName = `${converter(baseName)}_繁體.epub`;
 
-        // 重新打包為 EPUB (注意：mimetype 必須保持不壓縮以符合 EPUB 標準規範)
         const blob = await zip.generateAsync({
           type: 'blob',
           mimeType: 'application/epub+zip',
@@ -158,21 +258,214 @@
           compressionOptions: { level: 6 }
         });
 
-        // 觸發瀏覽器下載
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = newFileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
+        triggerDownload(blob, newFileName);
         updateLogItem(itemId, `轉換完成！已下載：${newFileName}`, 'success');
       } catch (err) {
         console.error(err);
         updateLogItem(itemId, `轉換失敗：${err.message}`, 'error');
       }
+    }
+
+    async function ensurePdfJs() {
+      if (pdfjsReady && window.pdfjsLib) return window.pdfjsLib;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (window.pdfjsLib) resolve();
+          else reject(new Error('PDF 解析元件載入逾時，請重新整理頁面再試'));
+        }, 8000);
+        window.addEventListener('pdfjs-ready', () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+      return window.pdfjsLib;
+    }
+
+    function escapeXml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+    }
+
+    function textToParagraphsHtml(rawText, converter) {
+      const tradText = converter(rawText);
+      const chunks = tradText
+        .split(/(?<=[。！？…」』”])\s*|\n+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (chunks.length === 0) {
+        return `<p>${escapeXml(tradText)}</p>`;
+      }
+      return chunks.map(line => `<p>${escapeXml(line)}</p>`).join('\n    ');
+    }
+
+    async function processPdfToEpub(file, converter, pagesPerChapter) {
+      const itemId = 'file-' + Math.random().toString(36).substring(2, 9);
+      addLogItem(file.name, '正在檢查 PDF 文字內容...', 'processing', itemId);
+
+      try {
+        const pdfjs = await ensurePdfJs();
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+
+        const pages = [];
+        let totalChars = 0;
+
+        for (let i = 1; i <= pdf.numPages; i++) {
+          updateLogItem(itemId, `正在擷取 PDF 文字（第 ${i} / ${pdf.numPages} 頁）...`, 'processing');
+          const page = await pdf.getPage(i);
+          const textContent = await page.getTextContent();
+          const rawText = textContent.items
+            .map(item => ('str' in item ? item.str : ''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          totalChars += rawText.replace(/\s+/g, '').length;
+          pages.push({ pageNum: i, text: rawText });
+        }
+
+        if (totalChars < 20) {
+          throw new Error('非可編輯ＰＤＦ檔無法轉換');
+        }
+
+        updateLogItem(itemId, '正在簡轉繁並打包 EPUB...', 'processing');
+
+        const step = Math.max(1, Math.min(200, pagesPerChapter || 5));
+        const chapters = [];
+
+        for (let start = 0; start < pages.length; start += step) {
+          const slice = pages.slice(start, start + step);
+          const startPage = slice[0].pageNum;
+          const endPage = slice[slice.length - 1].pageNum;
+          const chapterTitle = startPage === endPage ? `第 ${startPage} 頁` : `第 ${startPage} - ${endPage} 頁`;
+          const combinedText = slice.map(p => p.text).filter(Boolean).join('\n\n');
+          const bodyHtml = combinedText
+            ? textToParagraphsHtml(combinedText, converter)
+            : '<p>（本頁無可擷取文字）</p>';
+
+          const fileName = `chapter_${String(chapters.length + 1).padStart(3, '0')}.xhtml`;
+          const xhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW" lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>${escapeXml(converter(chapterTitle))}</title>
+</head>
+<body>
+  <h2>${escapeXml(converter(chapterTitle))}</h2>
+  ${bodyHtml}
+</body>
+</html>`;
+
+          chapters.push({
+            id: `chap_${chapters.length + 1}`,
+            href: fileName,
+            title: converter(chapterTitle),
+            xhtml
+          });
+        }
+
+        const baseName = file.name.replace(/\.pdf$/i, '');
+        const bookTitle = escapeXml(converter(baseName || '轉換書本'));
+        const zip = new JSZip();
+
+        zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+        zip.folder('META-INF').file(
+          'container.xml',
+          `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`
+        );
+
+        const manifestItems = [
+          '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+          ...chapters.map(c => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"/>`)
+        ].join('\n    ');
+
+        const spineItems = chapters
+          .map(c => `<itemref idref="${c.id}"/>`)
+          .join('\n    ');
+
+        const contentOpf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="BookId" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>${bookTitle}</dc:title>
+    <dc:language>zh-TW</dc:language>
+    <dc:identifier id="BookId">urn:uuid:${Date.now()}</dc:identifier>
+  </metadata>
+  <manifest>
+    ${manifestItems}
+  </manifest>
+  <spine toc="ncx">
+    ${spineItems}
+  </spine>
+</package>`;
+
+        const navPoints = chapters
+          .map((c, idx) => `    <navPoint id="navPoint-${idx + 1}" playOrder="${idx + 1}">
+      <navLabel><text>${escapeXml(c.title)}</text></navLabel>
+      <content src="${c.href}"/>
+    </navPoint>`)
+          .join('\n');
+
+        const tocNcx = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head>
+    <meta name="dtb:uid" content="urn:uuid:${Date.now()}"/>
+    <meta name="dtb:depth" content="1"/>
+    <meta name="dtb:totalPageCount" content="0"/>
+    <meta name="dtb:maxPageNumber" content="0"/>
+  </head>
+  <docTitle><text>${bookTitle}</text></docTitle>
+  <navMap>
+${navPoints}
+  </navMap>
+</ncx>`;
+
+        const oebps = zip.folder('OEBPS');
+        oebps.file('content.opf', contentOpf);
+        oebps.file('toc.ncx', tocNcx);
+        for (const c of chapters) {
+          oebps.file(c.href, c.xhtml);
+        }
+
+        const blob = await zip.generateAsync({
+          type: 'blob',
+          mimeType: 'application/epub+zip',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 }
+        });
+
+        const newFileName = `${converter(baseName)}_繁體.epub`;
+        triggerDownload(blob, newFileName);
+        updateLogItem(itemId, `轉換完成！已下載：${newFileName}`, 'success');
+      } catch (err) {
+        console.error(err);
+        const msg = err && err.message === '非可編輯ＰＤＦ檔無法轉換'
+          ? '非可編輯ＰＤＦ檔無法轉換'
+          : `轉換失敗：${err.message}`;
+        updateLogItem(itemId, msg, 'error');
+      }
+    }
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     }
 
     function addLogItem(fileName, message, status, id = '') {
